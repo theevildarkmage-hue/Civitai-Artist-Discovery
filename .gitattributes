@@ -1,1 +1,2 @@
 .githooks/* text eol=lf
+docker_init.bash text eol=lf
