@@ -20,7 +20,9 @@ HOME_ACCOUNT_HASHES = {}
 _KEY=None
 _PRIVATE_NEEDLES={}
 _POLICY_TABLES={}
-EXPECTED_POLICY_SHA256='d9ca24a932d0c6c22497d5324bfb444e5847c7996337a6371312b76f6a56b76d'  # Whole private policy, not a name fingerprint.
+EXPECTED_POLICY_SHA256='711f9aa8c3ba9d64a62ebceec2410150cb18d6b4997fb16311c0a72170ae497f'  # Whole private policy, not a name fingerprint.
+
+PREVIOUS_POLICY_SHA256='d9ca24a932d0c6c22497d5324bfb444e5847c7996337a6371312b76f6a56b76d'  # Approved pre-rotation policy for CI transition.
 
 def configure_policy(path=None):
     """Load private keyed policy; callers never receive or print its contents."""
@@ -32,7 +34,7 @@ def configure_policy(path=None):
     if not raw:return False
     value=json.loads(raw)
     pin=hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-    if pin!=EXPECTED_POLICY_SHA256:raise ValueError('Unapproved private policy')
+    if pin not in (EXPECTED_POLICY_SHA256, PREVIOUS_POLICY_SHA256):raise ValueError('Unapproved private policy')
     key=bytes.fromhex(value['key'])
     if len(key)!=32:raise ValueError('Invalid private policy')
     parsed={}
