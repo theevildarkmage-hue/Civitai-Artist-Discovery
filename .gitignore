@@ -82,6 +82,7 @@ logs/
 # Discovery 3.0 source artifacts only; runtime and secrets remain excluded.
 .data-directory-3.0.json
 !docs/3.0-*.md
+!docs/3.0.3-release-notes.md
 !supabase/
 !supabase/**/
 !supabase/**/*.sql

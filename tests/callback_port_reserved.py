@@ -7,51 +7,51 @@ and strands the user mid-login with no way to tell what went wrong.
 
 import test_safety  # Fail closed before any test network request.
 
-import json
-import os
+from contextlib import ExitStack
 from pathlib import Path
-import subprocess
+import socket
 import sys
-import tempfile
-import time
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from discovery.oauth import CALLBACK_PORT, REDIRECT_URI
+import server
 
 # The redirect URI and the reserved port must agree; a drift between them would make
 # this test pass while sign-in still broke.
 assert f":{CALLBACK_PORT}/" in REDIRECT_URI, (CALLBACK_PORT, REDIRECT_URI)
 
 
-def bound_port(requested: str) -> int:
-    temporary = tempfile.mkdtemp(prefix="civitai-port-guard-")
-    env = {**os.environ, "CIVITAI_HISTORY_DATA_DIR": temporary}
-    process = subprocess.Popen([sys.executable, "-B", str(ROOT / "server.py"),
-                                "--port", requested, "--no-browser"], cwd=ROOT, env=env)
-    try:
-        instance = Path(temporary) / "running-instance.json"
-        deadline = time.monotonic() + 30
-        while not instance.exists():
-            if time.monotonic() > deadline:
-                raise AssertionError(f"server never reported a URL for --port {requested}")
-            time.sleep(0.25)
-        return int(json.loads(instance.read_text(encoding="utf-8"))["url"].rsplit(":", 1)[1])
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            process.kill()
+def bound_port(request_reserved: bool) -> tuple[int, int]:
+    # Exercise main's actual binds without touching an installed app or another
+    # checkout running a callback listener. The real URI/port contract is tested above.
+    with socket.socket() as callback, socket.socket() as ordinary:
+        callback.bind(('127.0.0.1', 0))
+        ordinary.bind(('127.0.0.1', 0))
+        reserved_port = callback.getsockname()[1]
+        requested = reserved_port if request_reserved else ordinary.getsockname()[1]
+    with ExitStack() as context:
+        for mock in (patch.object(server, 'CALLBACK_PORT', reserved_port),
+                     patch.object(sys, 'argv', ['server.py', '--port', str(requested), '--no-browser']),
+                     patch.object(server, 'claim_single_instance', return_value=True),
+                     patch.object(server.ThreadingHTTPServer, 'serve_forever'),
+                     patch.object(server.UPDATES, 'schedule_success_cleanup')):
+            context.enter_context(mock)
+        publish = context.enter_context(patch.object(server, 'save_instance_url', wraps=server.save_instance_url))
+        server.main()
+        publish.assert_called_once()
+        return requested, urlsplit(publish.call_args.args[0]).port
 
 
 # Asking for the reserved port explicitly must not get it.
-reserved = bound_port(str(CALLBACK_PORT))
-assert reserved != CALLBACK_PORT, reserved
+requested, reserved = bound_port(True)
+assert reserved != requested, reserved
 
 # An ordinary request is still honoured exactly, so the guard is not blanket-rerolling.
-ordinary = bound_port("8771")
-assert ordinary == 8771, ordinary
+requested, ordinary = bound_port(False)
+assert ordinary == requested, ordinary
 
 print({"reservedPortRefused": True, "fellBackTo": reserved,
        "ordinaryPortHonoured": ordinary, "redirectMatchesReservedPort": True})

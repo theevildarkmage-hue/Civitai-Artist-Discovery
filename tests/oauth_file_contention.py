@@ -56,17 +56,29 @@ class CredentialContention(unittest.TestCase):
         with patch('discovery.atomic_file.os.replace',side_effect=flaky),patch.object(oauth,'_post',return_value={'access_token':'synthetic-new-access','refresh_token':'synthetic-new-refresh','expires_in':3600}) as post:
             self.assertEqual(oauth.get_access_token(),'synthetic-new-access')
             self.assertEqual(post.call_count,1)
-        self.assertEqual(len(calls),3)
-    def test_permanent_save_keeps_rotation_in_memory_without_redeeming_again(self):
+        self.assertEqual(len(calls),4)
+    def test_failed_preflight_does_not_send_refresh(self):
         disk=oauth.TOKEN_PATH.read_bytes()
-        with patch('discovery.atomic_file.os.replace',side_effect=PermissionError('synthetic permanent denial')),patch.object(oauth,'_post',return_value={'access_token':'synthetic-new-access','refresh_token':'synthetic-new-refresh','expires_in':3600}) as post:
+        with patch('discovery.atomic_file.os.replace',side_effect=PermissionError('synthetic permanent denial')),patch.object(oauth,'_post') as post:
             with self.assertRaises(oauth.OAuthTemporarilyUnavailable):oauth.get_access_token()
             self.assertEqual(oauth.TOKEN_PATH.read_bytes(),disk)
+            post.assert_not_called()
+    def test_permanent_save_keeps_rotation_in_memory_without_redeeming_again(self):
+        replace=os.replace
+        def post(*args):
+            self.assertNotIn('refresh_token',oauth._load_stored())
+            return {'access_token':'synthetic-new-access','refresh_token':'synthetic-new-refresh','expires_in':3600}
+        def replace_after_preflight(*args):
+            if remote.called:raise PermissionError('synthetic post-response denial')
+            return replace(*args)
+        with patch.object(oauth,'_post',side_effect=post) as remote,patch('discovery.atomic_file.os.replace',side_effect=replace_after_preflight):
+            with self.assertRaises(oauth.OAuthTemporarilyUnavailable):oauth.get_access_token()
+            self.assertNotIn('refresh_token',oauth._load_stored())
             self.assertEqual(oauth.get_access_token(),'synthetic-new-access')
-            self.assertEqual(post.call_count,1)
+            self.assertEqual(remote.call_count,1)
             oauth._ROTATED_PENDING['tokens']['expires_at']=0
             with self.assertRaises(oauth.OAuthTemporarilyUnavailable):oauth.get_access_token()
-            self.assertEqual(post.call_count,1)
+            self.assertEqual(remote.call_count,1)
         oauth._ROTATED_PENDING['retryAt']=0
         self.assertEqual(oauth._load()['refresh_token'],'synthetic-new-refresh')
         self.assertIsNone(oauth._ROTATED_PENDING)

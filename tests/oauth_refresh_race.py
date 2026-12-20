@@ -22,21 +22,29 @@ stored = {"access_token": "old", "refresh_token": "first", "client_id": CLIENT,
           "expires_at": int(time.time()) - 10, "identity": {"username": "someone"}}
 posts = []
 lock = threading.Lock()
+provider_refresh = "first"
 
 
 def fake_post(name, values):
-    # Rotation: only the refresh token currently stored may be redeemed.
+    # Provider state is independent of the client's durable preflight record.
+    global provider_refresh
     with lock:
         posts.append(values["refresh_token"])
     time.sleep(0.05)  # Widen the window every thread used to pile into.
-    if values["refresh_token"] != stored["refresh_token"]:
+    if values["refresh_token"] != provider_refresh:
         raise RuntimeError(f"HTTP 400: refresh token {values['refresh_token']} was already used")
+    provider_refresh = "second"
     return {"access_token": f"new-after-{values['refresh_token']}",
             "refresh_token": "second", "expires_in": 3600}
 
 
 oauth._load = lambda: dict(stored)
-oauth._save = lambda tokens: stored.update(tokens)
+def save(tokens):
+    stored.clear()
+    stored.update(tokens)
+
+
+oauth._save = save
 oauth._post = fake_post
 oauth.client_id = lambda: CLIENT
 
@@ -65,6 +73,7 @@ assert len(posts) == 1
 # that used that token must share one forced rotation, even though it looks fresh.
 stored.update(access_token="rejected", refresh_token="first",
               expires_at=int(time.time()) + 3600)
+provider_refresh = "first"
 posts.clear()
 results.clear()
 failures.clear()

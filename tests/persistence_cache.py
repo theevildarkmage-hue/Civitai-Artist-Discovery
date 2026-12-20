@@ -111,32 +111,40 @@ class PersistenceTests(unittest.TestCase):
         'client_id':'fake-client','expires_at':int(time.time())-10,'scope':oauth.SOCIAL_WRITE,
         'identity':{'id':42,'username':'MockAccount'}}
 
+    def replace_saved_tokens(self,tokens):
+        def save(value):
+            tokens.clear()
+            tokens.update(value)
+        return patch.object(oauth,'_save',side_effect=save)
+
     def test_refresh_preserves_grants_and_rotating_refresh_token(self):
         tokens=self.tokens()
-        with patch.object(oauth,'_load',lambda:dict(tokens)),patch.object(oauth,'_save',lambda value:tokens.update(value)),\
-             patch.object(oauth,'client_id',lambda:'fake-client'),patch.object(oauth,'_post',return_value={'access_token':'renewed','expires_in':3600}) as post:
+        with patch.object(oauth,'_load',lambda:dict(tokens)),self.replace_saved_tokens(tokens),\
+             patch.object(oauth,'client_id',lambda:'fake-client'),patch.object(oauth,'_post',return_value={'access_token':'renewed','refresh_token':'second-refresh','expires_in':3600}) as post:
             self.assertEqual(oauth.get_access_token(),'renewed')
-            self.assertEqual(tokens['refresh_token'],'synthetic-refresh')
+            self.assertEqual(tokens['refresh_token'],'second-refresh')
             self.assertTrue(oauth.status()['socialWrite'])
             self.assertEqual(oauth.get_access_token(),'renewed');self.assertEqual(post.call_count,1)
 
     def test_revocation_persists_but_transient_failure_preserves_session(self):
         tokens=self.tokens()
-        with patch.object(oauth,'_load',lambda:dict(tokens)),patch.object(oauth,'_save',lambda value:tokens.update(value)),\
+        with patch.object(oauth,'_load',lambda:dict(tokens)),self.replace_saved_tokens(tokens),\
              patch.object(oauth,'client_id',lambda:'fake-client'):
-            with patch.object(oauth,'_post',side_effect=oauth.OAuthTemporarilyUnavailable('offline')):
+            with patch.object(oauth,'_post',side_effect=oauth._OAuthRefreshRetryable('offline before connection')):
                 with self.assertRaises(oauth.OAuthTemporarilyUnavailable):oauth.get_access_token()
             self.assertNotIn('reauth_required',tokens)
+            self.assertEqual(tokens['refresh_token'],'synthetic-refresh')
             with patch.object(oauth,'_post',side_effect=oauth.OAuthReauthenticationRequired('revoked')):
                 with self.assertRaises(oauth.OAuthReauthenticationRequired):oauth.get_access_token()
             self.assertTrue(tokens['reauth_required'])
+            self.assertNotIn('refresh_token',tokens)
             state=oauth.session_status();self.assertTrue(state['cachedSession'])
             self.assertTrue(state['needsReauthentication']);self.assertFalse(state['socialWrite'])
 
     def test_cached_identity_returns_before_slow_refresh_finishes(self):
         tokens=self.tokens();started=threading.Event();release=threading.Event()
         def offline(*args):started.set();release.wait(2);raise oauth.OAuthTemporarilyUnavailable('offline')
-        with patch.object(oauth,'_load',lambda:dict(tokens)),patch.object(oauth,'_save',lambda value:tokens.update(value)),\
+        with patch.object(oauth,'_load',lambda:dict(tokens)),self.replace_saved_tokens(tokens),\
              patch.object(oauth,'client_id',lambda:'fake-client'),patch.object(oauth,'_post',side_effect=offline):
             with oauth._SESSION_LOCK:oauth._SESSION_STATE.update(running=False,attemptedAt=0,error=None)
             try:
