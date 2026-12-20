@@ -13,10 +13,11 @@ from community_accepted_feed import make_client
 png=io.BytesIO();Image.new('RGB',(120,180),(60,120,160)).save(png,'PNG');png=png.getvalue()
 counts={'metadata':0,'tags':0,'downloads':0}
 class Civitai:
- def batch_query_optional(self,op,values):
-  if op=='image.get':
+ def optional_image(self,image_id):
+   v={'id':image_id}
    counts['metadata']+=1
-   return [dict(id=v['id'],postId=v['id'],user={'id':v['id']+1000,'username':'Artist'+str(v['id'])},createdAt='2026-10-25T10:00:00Z',url='https://image.civitai.com/a/b/width=768/'+str(v['id'])+'.jpeg',type='image',nsfwLevel=1,stats={}) for v in values]
+   return dict(id=v['id'],postId=v['id'],user={'id':v['id']+1000,'username':'Artist'+str(v['id'])},createdAt='2026-10-25T10:00:00Z',url='https://image.civitai.com/a/b/width=768/'+str(v['id'])+'.jpeg',type='image',nsfwLevel=1,stats={})
+ def batch_query_optional(self,op,values):
   assert op=='tag.getVotableTags';counts['tags']+=1
   return [[{'id':77,'name':'hidden'}] if v['id']==125 else [] for v in values]
 def thumb(*args):counts['downloads']+=1;return png,'image/png'

@@ -590,10 +590,10 @@ class HistoryArchive:
                 if row:cached[i]=self._row_item(row)
         missing=[i for i in ids if i not in cached]
         if missing and client:
-            # Same authenticated batch transport/normalization used by Daily sweeps.
-            results=client.batch_query_optional('image.get',[{'id':i} for i in missing])
-            from .search import normalize_hit
-            for i,raw in zip(missing,results):
+            # Cache each success before requesting the next image. A retry
+            # after a transport failure only needs the remaining IDs.
+            for i in missing:
+                raw=client.optional_image(i)
                 if not isinstance(raw,dict) or raw.get('id')!=i:continue
                 value=normalize_hit(raw)
                 if value['username']=='Unknown' or not value.get('createdAt'):continue

@@ -136,7 +136,8 @@ class SocialClient:
             with urllib.request.urlopen(request, timeout=20) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as error:
-            procedure = getattr(request, '_optional_missing_batch', None)
+            single = getattr(request, '_optional_image', False)
+            procedure = 'image.get' if single else getattr(request, '_optional_missing_batch', None)
             if error.code == 404 and procedure:
                 # tRPC may return HTTP 404 for optional batches containing missing
                 # rows. Keep valid successes, but accept only endpoint-specific
@@ -149,22 +150,33 @@ class SocialClient:
                         data = item.get('error', {}).get('json', {}).get('data', {})
                         return (data.get('httpStatus') == 404 and data.get('code') == 'NOT_FOUND'
                                 and data.get('path', 'image.get' if procedure == 'image.get' else None) == procedure)
-                    if (isinstance(value, list) and value and any(missing(item) for item in value)
+                    if single:
+                        if missing(value) and 'result' not in value:
+                            return None
+                    elif (isinstance(value, list) and value and any(missing(item) for item in value)
                         and all(isinstance(item, dict) and
                                 (missing(item) or ('result' in item and 'error' not in item)) for item in value)):
                         return value
                 except (ValueError, AttributeError, TypeError):
                     pass
-                raise CivitaiHTTPError(404, 'Civitai returned an invalid missing-artwork batch') from error
+                raise CivitaiHTTPError(404, 'Civitai returned an invalid missing-artwork response') from error
             detail = redact_sensitive(error.read(4096).decode("utf-8", "replace"))[:600]
             error.close()
             raise CivitaiHTTPError(
                 error.code, f"Civitai returned HTTP {error.code}: {detail}",
                 (error.headers or {}).get("Retry-After")) from error
 
-    def query(self, procedure: str, payload: dict) -> object:
+    def optional_image(self, image_id: int) -> object:
+        return self.query('image.get', {'id': image_id}, optional_image=True)
+
+    def query(self, procedure: str, payload: dict, *, optional_image=False) -> object:
         encoded = urllib.parse.quote(json.dumps({"json": payload}, separators=(",", ":")))
-        response = self._request(urllib.request.Request(f"{BASE_URL}/api/trpc/{procedure}?input={encoded}"))
+        request = urllib.request.Request(f"{BASE_URL}/api/trpc/{procedure}?input={encoded}")
+        if optional_image:
+            request._optional_image = True
+        response = self._request(request)
+        if optional_image and response is None:
+            return None
         if "error" in response:
             raise RuntimeError(response["error"].get("json", {}).get("message", "Civitai query failed"))
         return unwrap_result(response["result"])
